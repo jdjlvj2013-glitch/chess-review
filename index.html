@@ -96,6 +96,19 @@
                 </label>
               </div>
             </div>
+            <div id="walk-bar" class="walk-bar" hidden aria-live="polite">
+              <div class="walk-top">
+                <span id="walk-label" class="walk-label"></span>
+                <span id="walk-count" class="walk-count"></span>
+              </div>
+              <p id="walk-caption" class="walk-caption"></p>
+              <div class="btns">
+                <button type="button" class="ghost" id="walk-first" title="First step (Home)">⏮</button>
+                <button type="button" class="ghost" id="walk-prev" title="Back (←)">◀ Back</button>
+                <button type="button" class="primary" id="walk-next" title="Next (→)">Next ▶</button>
+                <button type="button" class="ghost" id="walk-exit" title="Back to the game (Esc)">Back to game</button>
+              </div>
+            </div>
           </div>
 
           <div class="info-col">
@@ -123,11 +136,24 @@
               <div id="class-title"></div>
               <p id="class-detail"></p>
               <p id="best-line"></p>
+            </div>
+
+            <div class="card explain-card" id="explain-card">
+              <div class="explain-head">
+                <h3>Why this rating?</h3>
+                <label class="toggle" title="Show the played move, engine's best move and the opponent's reply as arrows">
+                  <input type="checkbox" id="explain-arrows" checked /> Arrows
+                </label>
+              </div>
+              <div id="explain-body" class="explain-body"></div>
+            </div>
+
+            <div class="card">
               <div id="move-list" class="move-list"></div>
             </div>
           </div>
         </div>
-        <footer class="hint">Use the arrow keys, Home and End to step through the game, or press Space to play and pause. The teal arrow is the engine’s best move.</footer>
+        <footer class="hint">Use the arrow keys, Home and End to step through the game, or press Space to play and pause. Under “Why this rating?” you get a plain-English explanation of the selected move, arrows on the board (green = engine’s best, gold = the move played, red = opponent’s best reply) and a step-by-step walk-through of the engine’s line.</footer>
       </section>
     </main>
 

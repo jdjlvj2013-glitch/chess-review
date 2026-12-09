@@ -13,6 +13,7 @@ import { StockfishEngine, uciToFromTo } from "./engine.js";
 import { loadGame, playerNames } from "./game.js";
 import { isBookMove } from "./openings.js";
 import { BoardView } from "./board.js";
+import { buildWalkSteps, explainMove } from "./explain.js";
 
 const DEFAULT_DEPTH = 18;
 const SAMPLE_URLS = {
@@ -56,6 +57,18 @@ const els = {
   end: document.getElementById("nav-end"),
   play: document.getElementById("nav-play"),
   playSpeed: document.getElementById("play-speed"),
+  navBar: document.querySelector(".board-col .nav"),
+  explainCard: document.getElementById("explain-card"),
+  explainBody: document.getElementById("explain-body"),
+  explainArrows: document.getElementById("explain-arrows"),
+  walkBar: document.getElementById("walk-bar"),
+  walkLabel: document.getElementById("walk-label"),
+  walkCount: document.getElementById("walk-count"),
+  walkCaption: document.getElementById("walk-caption"),
+  walkFirst: document.getElementById("walk-first"),
+  walkPrev: document.getElementById("walk-prev"),
+  walkNext: document.getElementById("walk-next"),
+  walkExit: document.getElementById("walk-exit"),
 };
 
 const state = {
@@ -71,6 +84,9 @@ const state = {
   summary: null,
   playing: false,
   playSpeed: 1000,
+  explainArrows: true,
+  explainCache: new Map(),
+  walk: null, // { lineId, label, steps, idx, highlightFirst, ply }
 };
 
 const engine = new StockfishEngine();
@@ -123,6 +139,8 @@ async function startReview() {
   state.canceled = false;
   state.names = playerNames(game.headers);
   state.summary = null;
+  state.walk = null;
+  state.explainCache = new Map();
   pausePlayback();
 
   els.importPanel.hidden = true;
@@ -177,7 +195,8 @@ function reviewMove(index) {
   const bestScore = best?.score || { cp: 0 };
   const bestUci = before?.bestMove || best?.pv?.[0] || "";
   const playedFromOpp = after?.lines?.[0]?.score || { cp: 0 };
-  const playedScore = flipScore(playedFromOpp);
+  // A move that delivers checkmate leaves no position to evaluate.
+  const playedScore = /#$/.test(move.san) ? { mate: 1 } : flipScore(playedFromOpp);
 
   const book = isBookMove(state.startFen, sanHistory(index));
 
@@ -258,6 +277,56 @@ function renderMeta() {
   els.eventMeta.textContent = bits.join(" · ");
 }
 
+function escapeHtml(text) {
+  return String(text ?? "").replace(/[&<>"']/g, (ch) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[ch]);
+}
+
+/** Cached plain-English explanation of the move that leads to `ply`. */
+function getExplanation(ply) {
+  if (ply <= 0) return null;
+  const i = ply - 1;
+  const rev = state.reviews[i];
+  const move = state.moves[i];
+  if (!rev || !move) return null;
+  const afterPv = state.positions[i + 1]?.lines?.[0]?.pv?.join(" ") || "";
+  const key = `${i}:${rev.classification}:${rev.bestUci}:${afterPv}`;
+  const hit = state.explainCache.get(i);
+  if (hit && hit.key === key) return hit.exp;
+  let exp;
+  try {
+    exp = explainMove({
+      move,
+      review: rev,
+      linesBefore: state.positions[i]?.lines || [],
+      linesAfter: state.positions[i + 1]?.lines || [],
+      prevClassification: i > 0 ? state.reviews[i - 1]?.classification || null : null,
+      names: {
+        mover: move.color === "w" ? state.names.white : state.names.black,
+        opponent: move.color === "w" ? state.names.black : state.names.white,
+      },
+    });
+  } catch (err) {
+    console.error("explainMove failed", err);
+    exp = null;
+  }
+  state.explainCache.set(i, { key, exp });
+  return exp;
+}
+
+/** Arrows for the board in normal (non-walk-through) mode. null = default best-move arrow. */
+function explainArrowsForBoard() {
+  if (state.walk) return [];
+  if (!state.explainArrows || state.playing || state.ply <= 0) return null;
+  const exp = getExplanation(state.ply);
+  if (!exp || !exp.arrows.length) return null;
+  return exp.arrows.map(({ from, to, kind, color }) => ({ from, to, kind, color }));
+}
+
+function refreshArrows() {
+  if (state.walk) return;
+  board.setArrows(explainArrowsForBoard());
+}
+
 function renderBoard(transition = { type: "none" }) {
   const fen = currentFen();
   const mv = state.ply > 0 ? state.moves[state.ply - 1] : null;
@@ -278,9 +347,13 @@ function renderBoard(transition = { type: "none" }) {
     lastMove: mv ? { from: mv.from, to: mv.to } : null,
     badge,
     bestArrow,
+    arrows: explainArrowsForBoard(),
     transition,
   });
+  renderEvalAndLabel();
+}
 
+function renderEvalAndLabel() {
   const ev = currentEvalWhite();
   const ep = ev ? expectedPoints(ev) : 0.5;
   els.evalFill.style.height = `${ep * 100}%`;
@@ -288,7 +361,8 @@ function renderBoard(transition = { type: "none" }) {
   els.evalLabel.classList.toggle("black-ahead", ev && expectedPoints(ev) < 0.5);
 
   const total = state.moves.length;
-  if (state.ply === 0) els.plyLabel.textContent = "Start";
+  if (state.walk) els.plyLabel.textContent = `Walkthrough ${state.walk.idx}/${state.walk.steps.length - 1}`;
+  else if (state.ply === 0) els.plyLabel.textContent = "Start";
   else {
     const m = state.moves[state.ply - 1];
     const num = m.moveNumber;
@@ -522,8 +596,11 @@ function renderGraph() {
 }
 
 function renderAll(transition = { type: "none" }) {
-  renderBoard(transition);
+  // While walking through an engine line the walk owns the board.
+  if (state.walk) renderEvalAndLabel();
+  else renderBoard(transition);
   renderAccuracy();
+  renderExplain();
   renderMoveInfo();
   renderMoveList();
   renderGraph();
@@ -534,14 +611,18 @@ function renderAll(transition = { type: "none" }) {
 function goTo(ply, opts = {}) {
   const target = Math.max(0, Math.min(state.moves.length, ply));
   if (!opts.fromPlay) pausePlayback();
+  const wasWalking = Boolean(state.walk);
+  state.walk = null; // leaving a walk-through: the board is re-synced to the game below
+  if (wasWalking) renderWalkBar();
   const from = state.ply;
   if (target === from) {
-    if (!opts.silent) renderAll({ type: "none" });
+    if (!opts.silent || wasWalking) renderAll(wasWalking ? { type: "fade", duration: 160 } : { type: "none" });
     return;
   }
   const delta = target - from;
   let transition;
   if (opts.instant || opts.animate === "none") transition = { type: "none" };
+  else if (wasWalking) transition = { type: "fade", duration: 160 };
   else if (Math.abs(delta) === 1) {
     transition = {
       type: "move",
@@ -565,7 +646,10 @@ function pausePlayback() {
   }
   const was = state.playing;
   state.playing = false;
-  if (was) updatePlayButton();
+  if (was) {
+    updatePlayButton();
+    refreshArrows();
+  }
 }
 
 function updatePlayButton() {
@@ -591,6 +675,7 @@ function playTick() {
 }
 
 function togglePlay() {
+  if (state.walk) return;
   if (state.playing) {
     pausePlayback();
     return;
@@ -602,7 +687,153 @@ function togglePlay() {
   state.playing = true;
   state.playSpeed = Number(els.playSpeed?.value) || 1000;
   updatePlayButton();
+  refreshArrows();
   playTick();
+}
+
+function renderExplain() {
+  const body = els.explainBody;
+  if (!body) return;
+  if (state.ply <= 0) {
+    const sig = "start";
+    if (body.dataset.sig === sig) return;
+    body.dataset.sig = sig;
+    body.innerHTML = `<p class="explain-muted">Select a move (or press ▶) to see, in plain English, why it was rated the way it was.</p>`;
+    return;
+  }
+  const exp = getExplanation(state.ply);
+  if (!exp) {
+    const sig = `wait:${state.ply}`;
+    if (body.dataset.sig === sig) return;
+    body.dataset.sig = sig;
+    body.innerHTML = state.reviews[state.ply - 1]
+      ? `<p class="explain-muted">Sorry, I could not build an explanation for this move.</p>`
+      : `<p class="explain-muted">The engine is still analyzing this move.</p>`;
+    return;
+  }
+  const sig = `${state.ply}|${exp.headline}|${exp.facts.length}|${exp.lines.map((l) => l.ucis.join("")).join("/")}|${exp.summary.length}`;
+  if (body.dataset.sig === sig) return;
+  body.dataset.sig = sig;
+  const stats = `<div class="explain-stats">
+      <div><span>Eval (White’s view)</span><b>${escapeHtml(exp.numbers.evalBefore)} → ${escapeHtml(exp.numbers.evalAfter)}</b></div>
+      <div><span>Win chance for the mover</span><b>${exp.numbers.winBefore}% → ${exp.numbers.winAfter}%</b></div>
+    </div>`;
+  const facts = exp.facts.filter((f) => f.kind !== "eval");
+  const factsHtml = facts.length
+    ? `<h4>What I checked on the board</h4><ul class="explain-facts">${facts
+        .map((f) => `<li data-kind="${f.kind}">${escapeHtml(f.text)}</li>`)
+        .join("")}</ul>`
+    : "";
+  const legend = exp.arrows.length
+    ? `<ul class="arrow-legend" id="arrow-legend">${exp.arrows
+        .map((a) => {
+          const c = a.color || { best: "#4cc26b", played: "#e3b341", threat: "#e5484d" }[a.kind];
+          return `<li data-kind="${a.kind}"><i style="--c:${c}"></i>${escapeHtml(a.label)}</li>`;
+        })
+        .join("")}</ul>`
+    : "";
+  const options = exp.lines
+    .map((l) => `<option value="${l.id}"${l.id === exp.defaultLine ? " selected" : ""}>${escapeHtml(l.label)}</option>`)
+    .join("");
+  const walk = exp.lines.length
+    ? `<div class="walk-launch">
+        <select id="walk-line" aria-label="Which line to walk through">${options}</select>
+        <button type="button" class="primary" id="walk-start">▶ Walk through</button>
+      </div>`
+    : "";
+  body.innerHTML = `
+    <div class="explain-title" id="explain-headline">
+      <span class="class-pill lg" style="--c:${exp.color}">${escapeHtml(CLASS_META[exp.classification]?.badge || "")}</span>
+      <span style="color:${exp.color}">${escapeHtml(exp.headline)}</span>
+    </div>
+    <p class="explain-summary" id="explain-summary">${escapeHtml(exp.summary)}</p>
+    ${stats}
+    ${exp.paragraphs.map((p) => `<p>${escapeHtml(p)}</p>`).join("")}
+    ${factsHtml}
+    ${legend}
+    ${walk}`;
+}
+
+function renderWalkBar() {
+  const w = state.walk;
+  els.walkBar.hidden = !w;
+  els.navBar.hidden = Boolean(w);
+  els.explainCard.classList.toggle("walking", Boolean(w));
+  if (!w) return;
+  const step = w.steps[w.idx];
+  els.walkLabel.textContent = w.label;
+  els.walkCount.textContent = `Step ${w.idx} of ${w.steps.length - 1}`;
+  els.walkCaption.textContent = step.caption;
+  els.walkFirst.disabled = w.idx === 0;
+  els.walkPrev.disabled = w.idx === 0;
+  els.walkNext.disabled = w.idx >= w.steps.length - 1;
+}
+
+function renderWalkBoard(transition) {
+  const w = state.walk;
+  const step = w.steps[w.idx];
+  const mv = step.move;
+  let badge = null;
+  if (mv && w.highlightFirst && w.idx === 1) {
+    const rev = state.reviews[w.ply - 1];
+    const meta = rev ? CLASS_META[rev.classification] : null;
+    if (meta) badge = { square: mv.to, classification: rev.classification, color: meta.color, symbol: meta.badge };
+  }
+  board.update({
+    fen: step.fen,
+    lastMove: mv ? { from: mv.from, to: mv.to } : null,
+    badge,
+    arrows: [],
+    transition,
+  });
+  renderEvalAndLabel();
+}
+
+function startWalk(lineId) {
+  if (state.ply <= 0) return false;
+  const exp = getExplanation(state.ply);
+  if (!exp || !exp.lines.length) return false;
+  const line = exp.lines.find((l) => l.id === lineId) || exp.lines.find((l) => l.id === exp.defaultLine) || exp.lines[0];
+  pausePlayback();
+  const steps = buildWalkSteps(line.startFen, line.ucis, {
+    highlightFirst: line.highlightFirst,
+    names: { white: state.names.white, black: state.names.black },
+  });
+  if (steps.length < 2) return false;
+  state.walk = { lineId: line.id, label: line.label, steps, idx: 0, highlightFirst: line.highlightFirst, ply: state.ply };
+  walkTo(0, { enter: true });
+  return true;
+}
+
+function walkTo(idx, opts = {}) {
+  const w = state.walk;
+  if (!w) return;
+  const target = Math.max(0, Math.min(w.steps.length - 1, idx));
+  const from = w.idx;
+  w.idx = target;
+  let transition;
+  if (opts.enter) {
+    // Step back from the position after the move to the position before it.
+    const played = state.moves[w.ply - 1];
+    transition = played ? { type: "move", move: played, reverse: true, duration: 260 } : { type: "fade", duration: 160 };
+  } else if (opts.instant || target === from) {
+    transition = { type: "none" };
+  } else if (Math.abs(target - from) === 1) {
+    const mv = w.steps[Math.max(target, from)].move;
+    transition = { type: "move", move: mv, reverse: target < from, duration: 300 };
+  } else {
+    transition = { type: "fade", duration: 160 };
+  }
+  renderWalkBoard(transition);
+  renderWalkBar();
+  exposeDebug();
+}
+
+function exitWalk() {
+  if (!state.walk) return;
+  state.walk = null;
+  renderWalkBar();
+  renderAll({ type: "fade", duration: 160 });
 }
 
 function exposeDebug() {
@@ -636,6 +867,22 @@ function exposeDebug() {
     togglePlay,
     pausePlayback,
     getFen: () => currentFen(),
+    getDisplayFen: () => (state.walk ? state.walk.steps[state.walk.idx].fen : currentFen()),
+    getWalk: () =>
+      state.walk
+        ? {
+            active: true,
+            lineId: state.walk.lineId,
+            idx: state.walk.idx,
+            count: state.walk.steps.length,
+            fen: state.walk.steps[state.walk.idx].fen,
+            caption: state.walk.steps[state.walk.idx].caption,
+          }
+        : { active: false },
+    getExplanation: (ply = state.ply) => getExplanation(ply),
+    startWalk,
+    walkTo,
+    exitWalk,
     getDomPieces: () => board.domPieces(),
     whenSettled: () => board.whenSettled(),
     fenAtPly,
@@ -645,6 +892,9 @@ function exposeDebug() {
 
 function resetToImport() {
   pausePlayback();
+  state.walk = null;
+  state.explainCache = new Map();
+  renderWalkBar();
   state.canceled = true;
   engine.stop();
   state.moves = [];
@@ -678,6 +928,20 @@ els.play.addEventListener("click", togglePlay);
 els.playSpeed.addEventListener("change", () => {
   state.playSpeed = Number(els.playSpeed.value) || 1000;
 });
+els.explainArrows.addEventListener("change", () => {
+  state.explainArrows = els.explainArrows.checked;
+  refreshArrows();
+});
+els.explainCard.addEventListener("click", (ev) => {
+  if (ev.target.closest("#walk-start")) {
+    const sel = document.getElementById("walk-line");
+    startWalk(sel ? sel.value : undefined);
+  }
+});
+els.walkPrev.addEventListener("click", () => walkTo((state.walk?.idx ?? 0) - 1));
+els.walkNext.addEventListener("click", () => walkTo((state.walk?.idx ?? 0) + 1));
+els.walkFirst.addEventListener("click", () => walkTo(0));
+els.walkExit.addEventListener("click", exitWalk);
 els.moveList.addEventListener("click", (ev) => {
   const btn = ev.target.closest("[data-ply]");
   if (btn) goTo(Number(btn.getAttribute("data-ply")));
@@ -686,7 +950,18 @@ els.moveList.addEventListener("click", (ev) => {
 document.addEventListener("keydown", (ev) => {
   if (els.reviewPanel.hidden) return;
   const tag = ev.target.tagName;
-  if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "TEXTAREA" || tag === "SELECT") return;
+  if (tag === "INPUT" && ev.target.type !== "checkbox") return;
+  if (state.walk) {
+    if (ev.key === "ArrowLeft") walkTo(state.walk.idx - 1);
+    else if (ev.key === "ArrowRight") walkTo(state.walk.idx + 1);
+    else if (ev.key === "Home") walkTo(0);
+    else if (ev.key === "End") walkTo(state.walk.steps.length - 1);
+    else if (ev.key === "Escape") exitWalk();
+    else if (ev.key !== " " && ev.code !== "Space") return;
+    ev.preventDefault();
+    return;
+  }
   if (ev.key === " " || ev.code === "Space") {
     ev.preventDefault();
     togglePlay();

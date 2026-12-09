@@ -79,6 +79,13 @@ function pieceKey(color, type) {
   return color + type.toUpperCase();
 }
 
+const ARROW_COLORS = {
+  teal: "#1ad1b0",
+  best: "#4cc26b",
+  played: "#e3b341",
+  threat: "#e5484d",
+};
+
 export class BoardView {
   constructor(container, { onSquare = null } = {}) {
     this.container = container;
@@ -87,6 +94,7 @@ export class BoardView {
     this.fen = "8/8/8/8/8/8/8/8 w - - 0 1";
     this.lastMove = null;
     this.bestArrow = null;
+    this.arrows = null; // explicit arrow list [{from,to,kind,color?}] or null
     this.badge = null;
     this.pieces = new Map(); // square -> HTMLElement
     this._token = 0;
@@ -107,15 +115,9 @@ export class BoardView {
     bg.setAttribute("role", "img");
     bg.setAttribute("aria-label", "Chess board");
     bg.innerHTML = `
-      <defs>
-        <marker id="arrow-head" markerWidth="3.2" markerHeight="3.2" refX="1.8" refY="1.6" orient="auto">
-          <path d="M0 .2 L2 1.6 L0 3 z" fill="currentColor"></path>
-        </marker>
-      </defs>
       <g class="squares"></g>
       <g class="coords"></g>
       <g class="highlights"></g>
-      <g class="arrows"></g>
     `;
     this.svg = bg;
 
@@ -126,7 +128,7 @@ export class BoardView {
     fg.setAttribute("viewBox", "0 0 8 8");
     fg.setAttribute("class", "chess-board board-fg");
     fg.setAttribute("aria-hidden", "true");
-    fg.innerHTML = `<g class="badges"></g>`;
+    fg.innerHTML = `<defs></defs><g class="arrows"></g><g class="badges"></g>`;
     this.overlay = fg;
 
     this.container.appendChild(bg);
@@ -225,6 +227,12 @@ export class BoardView {
     this._drawArrow();
   }
 
+  /** Draw an explicit list of arrows [{from,to,kind,color?}] (null = back to the best-move arrow). */
+  setArrows(list) {
+    this.arrows = Array.isArray(list) ? list : null;
+    this._drawArrow();
+  }
+
   setBadge(square, classification, color, symbol) {
     this.badge = square ? { square, classification, color, symbol } : null;
     this._drawBadge();
@@ -252,11 +260,13 @@ export class BoardView {
     }));
   }
 
-  update({ fen, lastMove, badge, bestArrow, transition = { type: "none" } } = {}) {
+  update({ fen, lastMove, badge, bestArrow, arrows, transition = { type: "none" } } = {}) {
     if (fen) this.fen = fen;
     this.lastMove = lastMove && lastMove.from ? lastMove : null;
     this.bestArrow = bestArrow && bestArrow.from ? bestArrow : null;
+    this.arrows = Array.isArray(arrows) ? arrows : null;
     this._drawHighlights();
+    if ((transition?.type || "none") !== "none") this._clearArrows();
 
     const next = parseFenPieces(this.fen);
     const type = transition?.type || "none";
@@ -540,31 +550,65 @@ export class BoardView {
     }
   }
 
+  _clearArrows() {
+    const g = this.overlay.querySelector(".arrows");
+    if (g) g.innerHTML = "";
+    const defs = this.overlay.querySelector("defs");
+    if (defs) defs.innerHTML = "";
+  }
+
   _drawArrow() {
-    const g = this.svg.querySelector(".arrows");
-    g.innerHTML = "";
-    if (!this.bestArrow) return;
-    const a = this._xy(this.bestArrow.from);
-    const b = this._xy(this.bestArrow.to);
-    const x1 = a.x + 0.5;
-    const y1 = a.y + 0.5;
-    const x2 = b.x + 0.5;
-    const y2 = b.y + 0.5;
-    const dx = x2 - x1;
-    const dy = y2 - y1;
-    const len = Math.hypot(dx, dy) || 1;
-    const shrink = 0.28;
-    const nx = dx / len;
-    const ny = dy / len;
-    const line = document.createElementNS("http://www.w3.org/2000/svg", "line");
-    line.setAttribute("x1", String(x1 + nx * 0.22));
-    line.setAttribute("y1", String(y1 + ny * 0.22));
-    line.setAttribute("x2", String(x2 - nx * shrink));
-    line.setAttribute("y2", String(y2 - ny * shrink));
-    line.setAttribute("class", "best-arrow");
-    line.setAttribute("marker-end", "url(#arrow-head)");
-    line.setAttribute("pointer-events", "none");
-    g.appendChild(line);
+    this._clearArrows();
+    const g = this.overlay.querySelector(".arrows");
+    const defs = this.overlay.querySelector("defs");
+    const list = this.arrows
+      ? this.arrows
+      : this.bestArrow
+        ? [{ from: this.bestArrow.from, to: this.bestArrow.to, kind: "teal" }]
+        : [];
+    const NS = "http://www.w3.org/2000/svg";
+    list.forEach((arrow, i) => {
+      if (!arrow || !arrow.from || !arrow.to || arrow.from === arrow.to) return;
+      const color = arrow.color || ARROW_COLORS[arrow.kind] || ARROW_COLORS.teal;
+      const markerId = `arrow-head-${i}`;
+      const marker = document.createElementNS(NS, "marker");
+      marker.setAttribute("id", markerId);
+      marker.setAttribute("markerWidth", "3.2");
+      marker.setAttribute("markerHeight", "3.2");
+      marker.setAttribute("refX", "1.8");
+      marker.setAttribute("refY", "1.6");
+      marker.setAttribute("orient", "auto");
+      const head = document.createElementNS(NS, "path");
+      head.setAttribute("d", "M0 .2 L2 1.6 L0 3 z");
+      head.setAttribute("fill", color);
+      marker.appendChild(head);
+      defs.appendChild(marker);
+
+      const a = this._xy(arrow.from);
+      const b = this._xy(arrow.to);
+      const x1 = a.x + 0.5;
+      const y1 = a.y + 0.5;
+      const x2 = b.x + 0.5;
+      const y2 = b.y + 0.5;
+      const dx = x2 - x1;
+      const dy = y2 - y1;
+      const len = Math.hypot(dx, dy) || 1;
+      const nx = dx / len;
+      const ny = dy / len;
+      const line = document.createElementNS(NS, "line");
+      line.setAttribute("x1", String(x1 + nx * 0.22));
+      line.setAttribute("y1", String(y1 + ny * 0.22));
+      line.setAttribute("x2", String(x2 - nx * 0.28));
+      line.setAttribute("y2", String(y2 - ny * 0.28));
+      line.setAttribute("class", `board-arrow arrow-${arrow.kind || "teal"}${arrow.kind === "teal" ? " best-arrow" : ""}`);
+      line.setAttribute("data-kind", arrow.kind || "teal");
+      line.setAttribute("data-from", arrow.from);
+      line.setAttribute("data-to", arrow.to);
+      line.setAttribute("stroke", color);
+      line.setAttribute("marker-end", `url(#${markerId})`);
+      line.setAttribute("pointer-events", "none");
+      g.appendChild(line);
+    });
   }
 
   _drawBadge() {

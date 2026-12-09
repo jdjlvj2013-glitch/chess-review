@@ -31,6 +31,15 @@ Then visit http://127.0.0.1:4173/. It also works offline once the page and engin
   - Blunder **??** (red)
 - Show per-player accuracy and a count of each classification.
 - An interactive board with the official CBurnett piece set (the classic pieces used on Lichess), a classification badge on the destination square, an arrow for the engine’s best move, an evaluation bar, a clickable evaluation graph, a colored move list, and the best line for the current move. Pieces glide from square to square with easing; captures, castling, en passant and promotions animate cleanly, and stepping backward plays the move in reverse. Jumping on the graph or move list uses a short fade so the board does not flicker through every ply. Arrow keys, Home, and End step through the game. A Play/Pause button (or the Space key) auto-plays at 0.5s, 1s, or 2s per move, keeps the eval bar, graph cursor, move-list highlight and quality badge in sync, and stops at the end. Clicking a move or using the arrow keys pauses playback.
+- **Why this rating? (Explain).** Under the board, every move gets a plain-English explanation: the classification, the eval and win chance before and after, the engine’s best move and line, the opponent’s best reply, and tactical facts that chess.js verified on the board (pieces left attacked or undefended, forks, checks, forced mates, material won or lost along the engine line, the sacrifice behind a Brilliant, the runner-up behind a Great, the opponent’s earlier error behind a Miss). Arrows on the board show the engine’s best move (green), the move played (gold, with the classification color) and the opponent’s best reply (red); an “Arrows” toggle switches back to the single best-move arrow. **Walk through** steps forward and back through the engine line (or “what happens after the move you played”) with an animated board and a caption per step, then **Back to game**. During a walk-through the arrow keys step the line and Esc returns to the game. If no concrete tactic explains an engine preference, the text says so rather than inventing one.
+
+## How the explanations are built
+
+`js/explain.js` has no DOM code and is unit-tested (`tests/explain.test.js`). It only states what it can back up:
+
+- **Engine data**: scores before and after the move, the best line, the opponent’s reply line and the 2nd-best alternative (all from the MultiPV search the review already runs).
+- **Board facts from chess.js**: captures, checks and mates; pieces of the mover that are attacked and undefended (or attacked by a cheaper piece) *after* the move and were not already in that state before it; forks (a piece attacking two or more of: the king, something worth more than itself, or an undefended minor/major piece); the biggest capture on offer after a sacrifice and the cheapest recapture, found by playing both moves; material along a line (an unfinished exchange at the end of an engine line is not counted).
+- Attack geometry ignores pins, so wording is “attacked”, not “can be captured”.
 
 ## How classifications work
 
