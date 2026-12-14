@@ -247,6 +247,23 @@ button.move-san.active { background: #314337; outline: 1px solid #4ea67c; }
 .walk-bar .btns button { padding: 8px 12px; }
 .explain-muted { color: var(--muted); font-size: 0.9rem; }
 
+/* Estimated game rating */
+.game-rating { margin-top: 8px; padding-top: 8px; border-top: 1px solid var(--line); }
+.rating-line { display: flex; align-items: center; gap: 6px; }
+.rating-label { color: var(--muted); font-size: 0.72rem; font-weight: 700; text-transform: uppercase; letter-spacing: 0.04em; }
+button.rating-info {
+  background: transparent; border: 0; padding: 0 2px; color: var(--muted);
+  font-size: 0.9rem; line-height: 1; cursor: help;
+}
+.rating-value { font-size: 1.25rem; font-weight: 800; margin-top: 2px; font-variant-numeric: tabular-nums; }
+.rating-range, .rating-actual { color: var(--muted); font-size: 0.76rem; margin-top: 1px; }
+.rating-actual { color: #cfe8d8; }
+.rating-note {
+  margin: -4px 0 0; padding: 10px 12px; border-radius: 10px;
+  background: var(--surface-2); border: 1px solid var(--line);
+  color: #d6dae2; font-size: 0.84rem; line-height: 1.45;
+}
+
 footer.hint { color: var(--muted); font-size: 0.8rem; margin-top: 16px; text-align: center; }
 
 @media (max-width: 860px) {

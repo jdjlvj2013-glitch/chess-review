@@ -523,3 +523,50 @@ test.describe("explain on a phone", () => {
     await expectBackInGame(page, ply, "phone");
   });
 });
+
+// ---------------------------------------------------------------------------
+// Estimated game rating
+// ---------------------------------------------------------------------------
+
+test("Game rating renders for both players, with PGN ratings when present", async ({ page }) => {
+  const rated = fischerPgn.replace('[White "Donald Byrne"]', '[White "Donald Byrne"]\n[WhiteElo "2320"]\n[BlackElo "2400"]');
+  await analyzePgn(page, rated, "12");
+  for (const side of ["white", "black"]) {
+    await expect(page.locator(`#${side}-rating`)).toHaveText(/^≈ \d{3,4}$/);
+    await expect(page.locator(`#${side}-rating-range`)).toHaveText(/^likely \d+–\d+$/);
+  }
+  await expect(page.locator("#white-rating-actual")).toHaveText("PGN rating: 2320");
+  await expect(page.locator("#black-rating-actual")).toHaveText("PGN rating: 2400");
+  const ratings = await page.evaluate(() => window.__chessReview.getState().ratings);
+  expect(ratings.w.rating).toBeGreaterThanOrEqual(100);
+  expect(ratings.b.rating).toBeLessThanOrEqual(3200);
+  // Info button explains that it is an estimate.
+  await page.locator("[data-rating-info]").first().click();
+  await expect(page.locator("#rating-note")).toBeVisible();
+  await expect(page.locator("#rating-note")).toContainText(/not chess.com/i);
+  await page.locator(".players").screenshot({ path: resolve(root, "screenshot-rating.png") });
+
+  // The blunder demo is short; White hung the queen.
+  await analyzePgn(page, blunderPgn, "12");
+  const demo = await page.evaluate(() => window.__chessReview.getState().ratings);
+  await expect(page.locator("#white-rating-actual")).toBeHidden();
+  if (demo.w.rating != null) expect(demo.w.rating).toBeLessThan(1500);
+  await expect(page.locator("#white-rating")).toBeVisible();
+});
+
+test.describe("game rating on a phone", () => {
+  test.use(phoneUse(devices["iPhone 13"]));
+  test("iPhone: rating summary fits without horizontal overflow", async ({ page }) => {
+    await analyzePgn(page, fischerPgn, "12");
+    await expect(page.locator("#white-rating")).toHaveText(/^≈ \d{3,4}$/);
+    await expect(page.locator("#black-rating")).toHaveText(/^≈ \d{3,4}$/);
+    const overflow = await page.evaluate(() => document.documentElement.scrollWidth - window.innerWidth);
+    expect(overflow).toBeLessThanOrEqual(1);
+    const a = await page.locator("#white-rating").boundingBox();
+    const b = await page.locator("#black-rating").boundingBox();
+    // A long name ("Robert James Fischer") may wrap onto two lines, pushing that card's rating down.
+    expect(Math.abs(a.y - b.y)).toBeLessThan(40);
+    for (const box of [a, b]) expect(box.x + box.width).toBeLessThanOrEqual(page.viewportSize().width);
+    await page.locator(".players").screenshot({ path: resolve(root, "screenshot-rating-mobile.png") });
+  });
+});

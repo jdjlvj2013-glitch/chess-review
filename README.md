@@ -41,6 +41,17 @@ Then visit http://127.0.0.1:4173/. It also works offline once the page and engin
 - **Board facts from chess.js**: captures, checks and mates; pieces of the mover that are attacked and undefended (or attacked by a cheaper piece) *after* the move and were not already in that state before it; forks (a piece attacking two or more of: the king, something worth more than itself, or an undefended minor/major piece); the biggest capture on offer after a sacrifice and the cheapest recapture, found by playing both moves; material along a line (an unfinished exchange at the end of an engine line is not counted).
 - Attack geometry ignores pins, so wording is “attacked”, not “can be captured”.
 
+## Estimated game rating
+
+Each player card shows **Game rating ≈ N** with a "likely" range under the accuracy. It is an estimate of the level shown in this one game, **not** chess.com's Game Rating (that formula is not public). If the PGN has `WhiteElo` / `BlackElo` headers, the PGN rating is shown next to it for comparison. The ⓘ button explains the method.
+
+How it is computed (`js/rating.js`):
+
+1. For each non-book move, the loss is how far the evaluation after the move fell below the engine's best move, from the mover's side. Evaluations are capped at ±1000 cp (10 pawns), so mates don't swamp the average. Moves in a position that was already decided (beyond ±1000) both before and after are skipped.
+2. Moves are weighted by the advantage the player had: when ahead, an easy good move counts less (never below 0.3) and a mistake counts more (up to twice).
+3. The weighted average loss (ACPL) is mapped to Elo with `Elo = 5189 − 849 · ln(ACPL)`, a curve fitted through the typical loss of each rating band of 14,307 rated Lichess games by F. Bianco (Pragma Chess, Oct 2026, MIT-licensed code `app/PlayStrength.cpp`). The same source supplies the weighting and the short-game rule: estimates above 1500 are pulled toward 1500 by `moves / (moves + 12)`.
+4. The result is clamped to 100–3200. Fewer than 4 judged moves gives no estimate. The "likely" range is ±350 points for a typical game, widened for short games (never narrower than ±150 or wider than ±800). One game says little: the source reports a correlation of only about 0.36 between one game's ACPL and the player's rating.
+
 ## How classifications work
 
 chess.com does not publish its exact formula. This app approximates it.

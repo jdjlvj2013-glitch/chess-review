@@ -13,6 +13,7 @@ import { StockfishEngine, uciToFromTo } from "./engine.js";
 import { loadGame, playerNames } from "./game.js";
 import { isBookMove } from "./openings.js";
 import { BoardView } from "./board.js";
+import { RATING_INFO, estimateRating, parseEloHeader } from "./rating.js";
 import { buildWalkSteps, explainMove } from "./explain.js";
 
 const DEFAULT_DEPTH = 18;
@@ -40,6 +41,13 @@ const els = {
   whiteName: document.getElementById("white-name"),
   blackName: document.getElementById("black-name"),
   whiteAcc: document.getElementById("white-accuracy"),
+  whiteRating: document.getElementById("white-rating"),
+  whiteRatingRange: document.getElementById("white-rating-range"),
+  whiteRatingActual: document.getElementById("white-rating-actual"),
+  blackRating: document.getElementById("black-rating"),
+  blackRatingRange: document.getElementById("black-rating-range"),
+  blackRatingActual: document.getElementById("black-rating-actual"),
+  ratingNote: document.getElementById("rating-note"),
   blackAcc: document.getElementById("black-accuracy"),
   whiteCounts: document.getElementById("white-counts"),
   blackCounts: document.getElementById("black-counts"),
@@ -379,6 +387,40 @@ function renderAccuracy() {
   els.blackAcc.textContent = typeof b === "number" ? `${b}%` : b;
   els.whiteCounts.innerHTML = renderCounts(summary?.w.counts);
   els.blackCounts.innerHTML = renderCounts(summary?.b.counts);
+  renderRatings();
+}
+
+function renderRatings() {
+  if (!els.whiteRating) return;
+  const complete = !state.analyzing && state.reviews.length > 0 && state.reviews.every(Boolean);
+  const ratings = {};
+  for (const [side, color] of [["white", "w"], ["black", "b"]]) {
+    const value = els[`${side}Rating`];
+    const range = els[`${side}RatingRange`];
+    const actual = els[`${side}RatingActual`];
+    const pgnElo = parseEloHeader(state.names[`${side}Elo`]);
+    actual.hidden = pgnElo == null;
+    actual.textContent = pgnElo == null ? "" : `PGN rating: ${pgnElo}`;
+    if (!complete) {
+      ratings[color] = null;
+      value.textContent = state.analyzing ? "…" : "–";
+      value.title = "";
+      range.textContent = state.analyzing ? "after analysis" : "";
+      continue;
+    }
+    const est = estimateRating(state.reviews, color);
+    ratings[color] = est;
+    if (est.rating == null) {
+      value.textContent = "–";
+      range.textContent = `needs ${est.moves < 8 ? "more moves" : "moves"}`;
+      value.title = RATING_INFO;
+    } else {
+      value.textContent = `≈ ${est.rating}`;
+      range.textContent = `likely ${est.low}–${est.high}`;
+      value.title = `${RATING_INFO} Based on ${est.moves} judged moves (avg. loss ${Math.round(est.averageLoss)} cp).`;
+    }
+  }
+  state.ratings = ratings;
 }
 
 function renderCounts(counts) {
@@ -859,6 +901,7 @@ function exposeDebug() {
           : null
       ),
       summary: state.summary,
+      ratings: state.ratings || null,
       names: state.names,
       playing: state.playing,
       playSpeed: state.playSpeed,
@@ -919,6 +962,13 @@ document.querySelectorAll("[data-sample]").forEach((btn) => {
   btn.addEventListener("click", () => loadSample(btn.getAttribute("data-sample")));
 });
 els.newGame.addEventListener("click", resetToImport);
+document.querySelectorAll("[data-rating-info]").forEach((btn) => {
+  btn.title = RATING_INFO;
+  btn.addEventListener("click", () => {
+    els.ratingNote.textContent = RATING_INFO;
+    els.ratingNote.hidden = !els.ratingNote.hidden;
+  });
+});
 els.flip.addEventListener("click", () => board.flip());
 els.start.addEventListener("click", () => goTo(0));
 els.prev.addEventListener("click", () => goTo(state.ply - 1));

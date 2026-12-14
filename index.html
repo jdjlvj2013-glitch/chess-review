@@ -118,15 +118,33 @@
                 <div class="who">White</div>
                 <h2 id="white-name">White</h2>
                 <div id="white-accuracy" class="accuracy">–</div>
+                <div class="game-rating" id="white-rating-box">
+                  <div class="rating-line"><span class="rating-label" title="Estimated rating shown in this game">Game rating</span>
+                    <button type="button" class="rating-info" data-rating-info aria-label="How the game rating is estimated" title="How the game rating is estimated">ⓘ</button>
+                  </div>
+                  <div id="white-rating" class="rating-value">–</div>
+                  <div id="white-rating-range" class="rating-range"></div>
+                  <div id="white-rating-actual" class="rating-actual" hidden></div>
+                </div>
                 <div id="white-counts" class="counts"></div>
               </div>
               <div class="player-card">
                 <div class="who">Black</div>
                 <h2 id="black-name">Black</h2>
                 <div id="black-accuracy" class="accuracy">–</div>
+                <div class="game-rating" id="black-rating-box">
+                  <div class="rating-line"><span class="rating-label" title="Estimated rating shown in this game">Game rating</span>
+                    <button type="button" class="rating-info" data-rating-info aria-label="How the game rating is estimated" title="How the game rating is estimated">ⓘ</button>
+                  </div>
+                  <div id="black-rating" class="rating-value">–</div>
+                  <div id="black-rating-range" class="rating-range"></div>
+                  <div id="black-rating-actual" class="rating-actual" hidden></div>
+                </div>
                 <div id="black-counts" class="counts"></div>
               </div>
             </div>
+            <p id="rating-note" class="rating-note" hidden></p>
+
 
             <div class="card" style="padding: 10px">
               <svg id="eval-graph" viewBox="0 0 320 88" role="img" aria-label="Evaluation graph"></svg>
